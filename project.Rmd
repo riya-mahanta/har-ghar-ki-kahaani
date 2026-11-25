@@ -1,0 +1,158 @@
+---
+title: "project"
+author: "DS"
+date: "2026-11-25"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+
+```
+
+## R Markdown
+
+
+## LOADING THE DATA
+
+```{r}
+
+
+library(tidyverse)
+
+raw_data <- read_csv("C:/Users/mansi/Downloads/fy2025-property-assessment-data_12_30_2024 (1).csv",
+                col_types = cols(.default = col_character()))   ##treats every col as text 
+
+names(raw_data) <- str_trim(names(raw_data))      ##removes extra spaces.
+
+
+
+num_cols <- c("LAND_SF", "LIVING_AREA", "TOTAL_VALUE", "YR_BUILT", "YR_REMODEL",
+              "BED_RMS", "FULL_BTH", "HLF_BTH", "TT_RMS", "FIREPLACES",
+              "NUM_PARKING", "RES_FLOOR")        ## convert the text cols that are supposed to be numbers.
+
+
+raw_data <- raw_data %>% mutate(across(all_of(num_cols), parse_number))
+
+
+
+##The file contains everything in Boston: shops, offices, churches, empty land, even condo parking spaces.lets keep only homes.
+
+##Every property has a land-use code in the LU column. These six are homes
+
+resi_data <- raw_data %>% filter(LU %in% c("R1", "R2", "R3", "R4", "A", "CD"))
+
+
+##The CITY column is supposed to tell us the neighborhood, but it has a problem: about 48,000 homes just say "BOSTON". That one label covers Back Bay, Beacon Hill, the South End, the North End, Fenway, downtown, and more.
+##To fix this, we use the ZIP code to tell those areas apart.
+
+###filter(...) removes 27 homes labeled Brookline, Dedham, or Newton. They sit on Boston's border, so we leave them out.
+
+resi_data <- resi_data %>%
+  filter(!CITY %in% c("BROOKLINE", "DEDHAM", "NEWTON")) %>%
+  mutate(neighborhood = if_else(CITY == "BOSTON", paste("BOSTON", ZIP_CODE), CITY))
+
+
+##The file doesn't say "rental" directly, but it has a column called OWN_OCC with Y or N:Y means the owner applied for a tax discount that Boston gives only to people who live in their home. So the owner lives there.
+##N means nobody applied for that discount, so the owner probably lives somewhere else and rents it out.We turn those Y/N letters into clear words:
+
+resi_data <- resi_data %>%
+  mutate(rental = if_else(OWN_OCC == "N", "rental", "owner"))
+
+
+
+##We renamed YR_BUILT to built_yr and YR_REMODEL to renovate_year, then blanked out impossible years like 20198 and renovations dated before the building was built.
+##Finally, we added a building_age column (2024 minus the build year) so each home's age is easy to read.
+
+
+resi_data <- resi_data %>%
+  rename(any_of(c(built_yr = "YR_BUILT", renovate_year = "YR_REMODEL"))) %>%
+  mutate(
+    built_yr      = if_else(built_yr > 2025, NA_real_, built_yr),
+    renovate_year = if_else(renovate_year > 2025 | renovate_year < built_yr, NA_real_, renovate_year),
+    building_age  = 2024 - built_yr)
+
+
+
+##urn condition ratings into numbers
+# Change ratings like "G - Good" into scores from 1 (Very Poor) to 7 (Excellent).
+# New columns: overall_condition, inside_condition, outside_condition.
+
+cond_to_num <- function(x) {
+  condition_code <- str_extract(x, "^[A-Z]+")
+  case_when(
+    condition_code %in% c("US", "VP") ~ 1,
+    condition_code == "P"  ~ 2,
+    condition_code == "F"  ~ 3,
+    condition_code == "A"  ~ 4,
+    condition_code == "G"  ~ 5,
+    condition_code == "VG" ~ 6,
+    condition_code %in% c("E", "EX") ~ 7)
+}
+
+resi_data <- resi_data %>%
+  mutate(
+    overall_condition = cond_to_num(OVERALL_COND),
+    inside_condition  = cond_to_num(INT_COND),
+    outside_condition = cond_to_num(EXT_COND))
+
+
+# STEP 8: Add value per square foot
+##how much a home is worth for each square foot of space.
+
+##Why? Big homes cost more just because they're big, so comparing total values isn't fair.
+
+resi_data <- resi_data %>%
+  mutate(
+    LIVING_AREA    = if_else(LIVING_AREA < 200, NA_real_, LIVING_AREA),
+    value_per_sqft = TOTAL_VALUE / LIVING_AREA)
+
+# STEP 9: Choose the columns for the model
+# Keep only 1–3 family houses and condo units (apartments are almost all rentals).
+# Keep only property traits; leave out owner/mailing info (they give away the
+# answer) and value/tax columns that repeat each other. Make rental a category.
+
+model_data <- resi_data %>%
+  filter(LU %in% c("R1", "R2", "R3", "CD")) %>%
+  select(rental, LU, neighborhood, building_age, LIVING_AREA, value_per_sqft,
+         BED_RMS, FULL_BTH, HLF_BTH, TT_RMS, FIREPLACES, NUM_PARKING, RES_FLOOR,
+         overall_condition, inside_condition, outside_condition) %>%
+  mutate(rental = factor(rental, levels = c("owner", "rental")))
+
+
+# STEP 10: Split into training (80%) and testing (20%) sets
+# The model learns from train_data; test_data is kept hidden to check it later.
+# strata = rental keeps the same owner/rental mix in both sets.
+library(tidymodels)
+
+
+set.seed(2025)
+split_data     <- initial_split(model_data, prop = 0.8, strata = rental)
+training_data <- training(split)
+testing_data  <- testing(split)
+
+
+
+
+# STEP 11: Fill in the blanks
+# Fill each blank number with that column's median (middle value).
+# Medians come from training_data only, then the same medians fill testing_data,
+# so no information from the test set leaks into training.
+fill_recipe <- recipe(rental ~ ., data = training_data) %>%
+  step_impute_median(all_numeric_predictors())
+
+fill_plan   <- prep(fill_recipe)
+train_ready <- bake(fill_plan, new_data = NULL)
+test_ready  <- bake(fill_plan, new_data = testing_data)
+
+sum(is.na(train_ready))
+sum(is.na(test_ready))
+
+```
+
+## Including Plots
+
+```{r}
+
+```
+
+

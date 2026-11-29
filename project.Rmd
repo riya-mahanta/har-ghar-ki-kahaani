@@ -17,13 +17,19 @@ output: pdf_document
 ```{r}
 
 
+
+
 library(tidyverse)
+file.copy("C:/Users/mansi/Downloads/fy2025-property-assessment-data_12_30_2024 (1).csv",
+          "Property_Dataset.csv")
 
-raw_data <- read_csv("C:/Users/mansi/Downloads/fy2025-property-assessment-data_12_30_2024 (1).csv",
-                col_types = cols(.default = col_character()))   ##treats every col as text 
 
-names(raw_data) <- str_trim(names(raw_data))      ##removes extra spaces.
 
+raw_data <- read_csv("Property_Dataset.csv",
+                     col_types = cols(.default = col_character()))   ##treats every col as text
+
+names(raw_data) <- str_trim(names(raw_data))        ##removes extra spaces.
+names(raw_data)[names(raw_data) == ""] <- "LUC"     ##names the blank column LUC
 
 
 num_cols <- c("LAND_SF", "LIVING_AREA", "TOTAL_VALUE", "YR_BUILT", "YR_REMODEL",
@@ -39,7 +45,10 @@ raw_data <- raw_data %>% mutate(across(all_of(num_cols), parse_number))
 
 ##Every property has a land-use code in the LU column. These six are homes
 
-resi_data <- raw_data %>% filter(LU %in% c("R1", "R2", "R3", "R4", "A", "CD"))
+resi_data <- raw_data %>% filter(LU %in% c("R1", "R2", "R3", "R4", "A", "CD"))%>%
+  filter(!LU_DESC %in% c("RES PARKING LOT", "RES PARKING GARAGE",
+                         "DAY CARE CENTER", "LODGING SUITES",
+                         "RECTORY, CONVENT"))
 
 
 ##The CITY column is supposed to tell us the neighborhood, but it has a problem: about 48,000 homes just say "BOSTON". That one label covers Back Bay, Beacon Hill, the South End, the North End, Fenway, downtown, and more.
@@ -49,18 +58,46 @@ resi_data <- raw_data %>% filter(LU %in% c("R1", "R2", "R3", "R4", "A", "CD"))
 
 resi_data <- resi_data %>%
   filter(!CITY %in% c("BROOKLINE", "DEDHAM", "NEWTON")) %>%
-  mutate(neighborhood = if_else(CITY == "BOSTON", paste("BOSTON", ZIP_CODE), CITY))
+  mutate( ZIP_CODE     = str_pad(ZIP_CODE, 5, pad = "0"),
+          neighborhood = if_else(CITY == "BOSTON", paste("BOSTON", ZIP_CODE), CITY))
 
 
-##The file doesn't say "rental" directly, but it has a column called OWN_OCC with Y or N:Y means the owner applied for a tax discount that Boston gives only to people who live in their home. So the owner lives there.
+##step 5 The file doesn't say "rental" directly, but it has a column called OWN_OCC with Y or N:Y means the owner applied for a tax discount that Boston gives only to people who live in their home. So the owner lives there.
 ##N means nobody applied for that discount, so the owner probably lives somewhere else and rents it out.We turn those Y/N letters into clear words:
 
 resi_data <- resi_data %>%
-  mutate(rental = if_else(OWN_OCC == "N", "rental", "owner"))
+  mutate(
+    prop_addr = str_squish(str_to_upper(paste(ST_NUM, ST_NAME))),
+    mail_addr = str_squish(str_to_upper(MAIL_STREET_ADDRESS)),
+    mails_to_property = !is.na(ST_NUM) & !is.na(mail_addr) &
+                        str_starts(mail_addr, stringr::fixed(prop_addr)),
+    rental = case_when(
+      OWN_OCC == "Y"                                  ~ "owner",
+      LU %in% c("R1", "R2", "R3") & mails_to_property ~ "owner",
+      TRUE                                            ~ "rental"))
+
+
+# STEP 5b: Add building type and number of units
+# Readable building type names, and an estimated unit count
+# (the data has no unit count for houses or apartments).
+resi_data <- resi_data %>%
+  mutate(
+    building_type = case_when(
+      LU == "R1" ~ "Single-family",
+      LU %in% c("R2", "R3") ~ "Two/three-family",
+      LU == "R4" ~ "Small apartment (4-6 units)",
+      LU == "A"  ~ "Apartment building (7+ units)",
+      LU == "CD" ~ "Condo unit"),
+    units = case_when(
+      LU %in% c("R1", "CD") ~ 1,
+      LU == "R2" ~ 2,
+      LU == "R3" ~ 3,
+      LU == "R4" ~ 5,
+      LU == "A"  ~ NA_real_))
 
 
 
-##We renamed YR_BUILT to built_yr and YR_REMODEL to renovate_year, then blanked out impossible years like 20198 and renovations dated before the building was built.
+##step 6 We renamed YR_BUILT to built_yr and YR_REMODEL to renovate_year, then blanked out impossible years like 20198 and renovations dated before the building was built.
 ##Finally, we added a building_age column (2024 minus the build year) so each home's age is easy to read.
 
 
@@ -124,11 +161,10 @@ model_data <- resi_data %>%
 # strata = rental keeps the same owner/rental mix in both sets.
 library(tidymodels)
 
-
 set.seed(2025)
-split_data     <- initial_split(model_data, prop = 0.8, strata = rental)
-training_data <- training(split)
-testing_data  <- testing(split)
+split_data    <- initial_split(model_data, prop = 0.8, strata = rental)
+training_data <- training(split_data)
+testing_data  <- testing(split_data)
 
 
 

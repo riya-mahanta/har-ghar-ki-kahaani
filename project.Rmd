@@ -62,6 +62,25 @@ resi_data <- resi_data %>%
           neighborhood = if_else(CITY == "BOSTON", paste("BOSTON", ZIP_CODE), CITY))
 
 
+
+# STEP 4b: Fix "BOSTON" homes that are really in other neighborhoods
+# Some homes say "BOSTON" but their ZIP belongs to Roxbury, Dorchester, etc.
+# Move them to their real neighborhood, and drop homes with no ZIP code.
+resi_data <- resi_data %>%
+  mutate(neighborhood = case_when(
+    neighborhood == "BOSTON 02119" ~ "ROXBURY",
+    neighborhood == "BOSTON 02128" ~ "EAST BOSTON",
+    neighborhood == "BOSTON 02127" ~ "SOUTH BOSTON",
+    neighborhood %in% c("BOSTON 02122", "BOSTON 02124", "BOSTON 02125") ~ "DORCHESTER",
+    neighborhood == "BOSTON 02126" ~ "MATTAPAN",
+    neighborhood == "BOSTON 02129" ~ "CHARLESTOWN",
+    neighborhood == "BOSTON 02134" ~ "ALLSTON",
+    neighborhood == "BOSTON 02135" ~ "BRIGHTON",
+    neighborhood == "BOSTON 02136" ~ "HYDE PARK",
+    .default = neighborhood)) %>%
+  filter(!is.na(neighborhood), neighborhood != "BOSTON NA")
+
+
 ##step 5 The file doesn't say "rental" directly, but it has a column called OWN_OCC with Y or N:Y means the owner applied for a tax discount that Boston gives only to people who live in their home. So the owner lives there.
 ##N means nobody applied for that discount, so the owner probably lives somewhere else and rents it out.We turn those Y/N letters into clear words:
 # STEP 5: Label rental vs. owner

@@ -64,17 +64,32 @@ resi_data <- resi_data %>%
 
 ##step 5 The file doesn't say "rental" directly, but it has a column called OWN_OCC with Y or N:Y means the owner applied for a tax discount that Boston gives only to people who live in their home. So the owner lives there.
 ##N means nobody applied for that discount, so the owner probably lives somewhere else and rents it out.We turn those Y/N letters into clear words:
-
+# STEP 5: Label rental vs. owner
+# OWN_OCC = "Y" → owner (claimed the owner tax exemption).
+# Also owner if the tax bill goes to the same address AND same unit as the home.
+# Not used for apartment buildings (R4, A): their bills often go to the
+# building's office at the same address, even though renters live there.
 resi_data <- resi_data %>%
   mutate(
     prop_addr = str_squish(str_to_upper(paste(ST_NUM, ST_NAME))),
     mail_addr = str_squish(str_to_upper(MAIL_STREET_ADDRESS)),
-    mails_to_property = !is.na(ST_NUM) & !is.na(mail_addr) &
-                        str_starts(mail_addr, stringr::fixed(prop_addr)),
+    prop_unit = str_to_upper(str_trim(UNIT_NUM)),
+    mail_unit = str_match(mail_addr, "(?:UNIT|APT|#)\\s*([A-Z0-9-]+)\\s*$")[, 2],
+    same_street = !is.na(ST_NUM) & !is.na(mail_addr) &
+                  str_starts(mail_addr, stringr::fixed(prop_addr)),
+    pu  = str_remove_all(prop_unit, "[^A-Z0-9]"),
+mu  = str_remove_all(mail_unit, "[^A-Z0-9]"),
+num = str_remove_all(str_to_upper(ST_NUM), "[^A-Z0-9]"),
+same_unit = is.na(pu) | is.na(mu) | pu == mu |
+            pu == paste0(num, mu) | mu == paste0(num, pu),
     rental = case_when(
-      OWN_OCC == "Y"                                  ~ "owner",
-      LU %in% c("R1", "R2", "R3") & mails_to_property ~ "owner",
-      TRUE                                            ~ "rental"))
+      OWN_OCC == "Y"                                                ~ "owner",
+      !LU %in% c("R4", "A") & OWN_OCC == "N" & same_street & same_unit ~ "owner",
+      TRUE                                                          ~ "rental"))
+
+
+
+
 
 
 # STEP 5b: Add building type and number of units

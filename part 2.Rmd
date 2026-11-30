@@ -1,0 +1,260 @@
+---
+title: 'Part 2: Rental Share Analysis'
+author: "Prakhyati Bansal"
+date: "`r Sys.Date()`"
+output: html_document
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+```{r}
+library(tidyverse)
+
+resi_data <- readRDS("resi_clean.rds")
+```
+```{r}
+# Fixing neighborhood groups 
+resi_data <- resi_data %>%
+  mutate(neighborhood = case_when(
+    neighborhood == "BOSTON 02119" ~ "ROXBURY",
+    neighborhood == "BOSTON 02128" ~ "EAST BOSTON",
+    neighborhood == "BOSTON 02127" ~ "SOUTH BOSTON",
+    neighborhood %in% c("BOSTON 02122", "BOSTON 02124") ~ "DORCHESTER",
+    neighborhood == "BOSTON 02126" ~ "MATTAPAN",
+    neighborhood == "BOSTON 02136" ~ "HYDE PARK",
+    .default = neighborhood)) %>%
+  filter(!is.na(neighborhood), neighborhood != "BOSTON NA")
+```
+```{r}
+# Giving ZIP areas readable names
+resi_data <- resi_data %>%
+  mutate(neighborhood = case_match(neighborhood,
+    "BOSTON 02108" ~ "Beacon Hill/Downtown (02108)",
+    "BOSTON 02109" ~ "Downtown/Waterfront (02109)",
+    "BOSTON 02110" ~ "Financial District (02110)",
+    "BOSTON 02111" ~ "Chinatown/Leather District (02111)",
+    "BOSTON 02113" ~ "North End (02113)",
+    "BOSTON 02114" ~ "Beacon Hill/West End (02114)",
+    "BOSTON 02115" ~ "Fenway/Longwood (02115)",
+    "BOSTON 02116" ~ "Back Bay (02116)",
+    "BOSTON 02118" ~ "South End (02118)",
+    "BOSTON 02199" ~ "Prudential Center (02199)",
+    "BOSTON 02210" ~ "Seaport/Fort Point (02210)",
+    "BOSTON 02215" ~ "Fenway/Kenmore (02215)",
+    .default = neighborhood))
+
+# Making all neighborhood names Title Case
+resi_data <- resi_data %>%
+  mutate(neighborhood = str_to_title(neighborhood))
+```
+```{r}
+# To see the share of residential parcels (piece of property that the city records and taxes as 1 item) that are likely rentals citywide
+resi_data %>%
+  count(rental) %>%
+  mutate(share = n / sum(n))
+```
+```{r}
+# Rental share by building type
+resi_data %>%
+  group_by(building_type) %>%
+  summarize(
+    parcels      = n(),
+    rentals      = sum(rental == "rental"),
+    rental_share = round(100 * rentals / parcels, 1)
+  ) %>%
+  arrange(desc(rental_share))
+```
+```{r}
+# Rental Share by neighborhood
+neighborhood_shares <- resi_data %>%
+  group_by(neighborhood) %>%
+  summarize(
+    parcels      = n(),
+    rentals      = sum(rental == "rental"),
+    rental_share = round(100 * rentals / parcels, 1)
+  ) %>%
+  arrange(desc(rental_share))
+
+print(neighborhood_shares, n = Inf)
+
+knitr::kable(neighborhood_shares,
+  col.names = c("Neighborhood", "Parcels", "Likely rentals", "Rental share (%)"))
+```
+```{r}
+# Unit level rental shares-
+unit_data <- resi_data %>%
+  filter(!is.na(units)) %>%
+  mutate(rental_units = if_else(rental == "rental", units, units - 1))
+
+# Overall
+unit_data %>%
+  summarize(
+    total_units  = sum(units),
+    rental_units = sum(rental_units),
+    rental_share = round(100 * rental_units / total_units, 1))
+
+# By building type
+unit_data %>%
+  group_by(building_type) %>%
+  summarize(
+    total_units  = sum(units),
+    rental_units = sum(rental_units),
+    rental_share = round(100 * rental_units / total_units, 1)) %>%
+  arrange(desc(rental_share))
+
+# By neighborhood
+neighborhood_units <- unit_data %>%
+  group_by(neighborhood) %>%
+  summarize(
+    total_units       = sum(units),
+    rental_units      = sum(rental_units),
+    unit_rental_share = round(100 * rental_units / total_units, 1)) %>%
+  arrange(desc(unit_rental_share))
+
+print(neighborhood_units, n = Inf)
+```
+Which neighborhoods have the highest and lowest share of likely rental parcels?
+```{r}
+# Ranking properties(not homes) for Sorted Bar Chart
+ggplot(neighborhood_shares,
+       aes(x = rental_share, y = reorder(neighborhood, rental_share))) +
+  geom_col(fill = "steelblue") +
+  labs(title = "Share of residential parcels that are likely rentals",
+       x = "Rental share (%)",
+       y = NULL)
+```
+Does counting homes instead of parcels change which neighborhoods look rental-heavy?
+```{r}
+# Combining parcels and homes in 1 for Dumbbell Chart
+comparison <- neighborhood_shares %>%
+  select(neighborhood, parcel_share = rental_share) %>%
+  left_join(
+    neighborhood_units %>% select(neighborhood, unit_share = unit_rental_share),
+    by = "neighborhood") %>%
+  mutate(neighborhood = fct_reorder(neighborhood, unit_share))
+
+ggplot(comparison, aes(y = neighborhood)) +
+  geom_segment(aes(x = parcel_share, xend = unit_share, yend = neighborhood),
+               color = "grey70") +
+  geom_point(aes(x = parcel_share, color = "Parcels"), size = 3) +
+  geom_point(aes(x = unit_share, color = "Homes (units)"), size = 3) +
+  labs(title = "Likely rental share: parcels vs. homes",
+       x = "Rental share (%)", y = NULL, color = NULL,
+       caption = "Home counts exclude apartment buildings (7+ units), whose unit counts are unavailable.") +
+  theme_minimal()
+```
+Within each building type, how much does the rental share vary from one neighborhood to another?
+```{r, fig.height = 8}
+# rental share for each neighborhood and building type combination for Density Plot
+nbhd_type_shares <- resi_data %>%
+  group_by(neighborhood, building_type) %>%
+  summarize(
+    parcels      = n(),
+    rentals      = sum(rental == "rental"),
+    rental_share = round(100 * rentals / parcels, 1),
+    .groups = "drop") %>%
+  filter(parcels >= 30)
+
+nbhd_type_shares %>%
+  mutate(building_type = fct_relevel(building_type,
+    "Single-family", "Two/three-family", "Condo unit",
+    "Small apartment (4-6 units)", "Apartment building (7+ units)")) %>%
+  ggplot(aes(x = rental_share, fill = building_type)) +
+  geom_density(alpha = 0.6, show.legend = FALSE) +
+  geom_rug() +
+  facet_wrap(~ building_type, ncol = 1, scales = "free_y") +
+  labs(title = "How rental share varies across neighborhoods, by building type",
+       x = "Rental share in a neighborhood (%)", y = "Density") +
+  theme_minimal()
+```
+
+```{r}
+# Rental status vs. building type
+type_table <- table(resi_data$building_type, resi_data$rental)
+type_table
+
+type_test <- chisq.test(type_table)
+type_test
+
+# Checking every expected count to be at least 5
+type_test$expected
+
+# Effect size (Cramér's V)- measures relationship strength
+sqrt(type_test$statistic / sum(type_table))
+```
+```{r}
+# Rental status vs. neighborhood
+nbhd_table <- table(resi_data$neighborhood, resi_data$rental)
+
+nbhd_test <- chisq.test(nbhd_table)
+nbhd_test
+
+# Checking the smallest expected count should be at least 5
+min(nbhd_test$expected)
+
+# Effect size (Cramér's V)
+unname(sqrt(nbhd_test$statistic / sum(nbhd_table)))
+```
+```{r}
+# Neighborhood effect within building types
+
+# Condos only
+condo_data <- resi_data %>%
+  filter(building_type == "Condo unit") %>%
+  add_count(neighborhood, name = "group_size") %>%
+  filter(group_size >= 30)
+
+condo_test <- chisq.test(table(condo_data$neighborhood, condo_data$rental))
+condo_test
+min(condo_test$expected)
+unname(sqrt(condo_test$statistic / nrow(condo_data)))
+
+# Single-family
+single_data <- resi_data %>%
+  filter(building_type == "Single-family") %>%
+  add_count(neighborhood, name = "group_size") %>%
+  filter(group_size >= 30)
+
+set.seed(2025)
+single_test <- chisq.test(table(single_data$neighborhood, single_data$rental),
+                          simulate.p.value = TRUE, B = 10000)
+single_test
+min(single_test$expected)
+unname(sqrt(single_test$statistic / nrow(single_data)))
+
+# 2 or 3 families
+twothree_data <- resi_data %>%
+  filter(building_type == "Two/three-family") %>%
+  add_count(neighborhood, name = "group_size") %>%
+  filter(group_size >= 30)
+
+twothree_test <- chisq.test(table(twothree_data$neighborhood, twothree_data$rental))
+twothree_test
+min(twothree_test$expected)
+unname(sqrt(twothree_test$statistic / nrow(twothree_data)))
+```
+```{r}
+# Sensitivity check to see if conclusions change if the true number were 4 or 6
+unit_data %>%
+  mutate(
+    units_low  = if_else(building_type == "Small apartment (4-6 units)", 4, units),
+    units_high = if_else(building_type == "Small apartment (4-6 units)", 6, units)) %>%
+  summarize(
+    share_4_units = round(100 * sum(if_else(rental == "rental", units_low, units_low - 1)) / sum(units_low), 1),
+    share_5_units = round(100 * sum(rental_units) / sum(units), 1),
+    share_6_units = round(100 * sum(if_else(rental == "rental", units_high, units_high - 1)) / sum(units_high), 1))
+```
+# Summary Tables
+```{r}
+type_shares <- resi_data %>%
+  group_by(building_type) %>%
+  summarize(
+    parcels      = n(),
+    rentals      = sum(rental == "rental"),
+    rental_share = round(100 * rentals / parcels, 1)) %>%
+  arrange(desc(rental_share))
+
+knitr::kable(type_shares,
+  col.names = c("Building type", "Parcels", "Likely rentals", "Rental share (%)"))
+```
+

@@ -1,0 +1,510 @@
+---
+title: 'Part 3: Do Likely rentals differ from owner-occupied homes?'
+subtitle: "Renters vs. Owners: A parcel level analysis of Rental Share and Property Characteristics in Boston"
+author: "Riya Mahanta"
+date: "2026-12-3"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+## R Markdown
+
+This is the R Markdown document for DS 5110 course Final project - Part 3 - More EDA and Modelling (Linear Regression).
+
+## Introduction
+In Part 2 of this project, Prakhyati shows where likely rentals are in Boston and how the rental share varies by neighborhood and building type. For Part 3, I am answering the second research question from our proposal: **Do likely rentals differ from owner-occupied properties, based on characteristics like age, size, condition and assessed value? Additionally, do these differences hold for the same neighborhood and building type as well?**
+
+Answering this question matters because conducting a raw citywide comparison can be misleading. From part 2, we know that Rentals are concentrated in specific building types (two/three-family houses and apartment buildings) and specific neighborhoods. So, a difference between rentals and owner-occupied homes could hence reflect **where rentals are and what kind of building they are in,** rather than characteristics about the likely rental property itself. Most of my job in this part is to separate these explanations.
+
+
+## Method used
+The data has been into two groups - Likely rental and Owner-Occupied.
+I am comparing the two groups in four steps here:   
+1. Boston-wide summaries and tests (includes Welch t-tests, Wilcoxon rank-sum tests, Cohen's d, and chi-square tests with Cramér's V),
+2. comparisons for each neighborhood and building type, using both group-level median gaps and linear regressions with neighborhood and building-type controls,     
+3. a Spearman correlation heatmap, and      
+4. a logistic regression of rental status on property characteristics, evaluated on the held-out test set (has unseen parcels) from Part 1.
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message=FALSE, warning=FALSE)
+```
+
+```{r, data + variable renaming/setup}
+library(tidyverse)
+library(broom)
+library(corrplot)
+
+resi_data <- readRDS("resi_clean.rds")
+train_ready <- readRDS("train_ready.rds")
+test_ready <- readRDS("test_ready.rds")
+```
+```{r}
+# Setting up the needed variables for Part 3
+building_levels <- c("Single-family", 
+                     "Two/three-family",
+                     "Small apartment (4-6 units)", 
+                     "Apartment building (7+ units)",
+                     "Condo unit")
+
+# Using grouping for 1-7 condition scores into 4 groups to avoid tiny chi-square cells
+cond_group <- function(x) {
+  factor(case_when(
+    x <= 3 ~ "Fair or worse",
+    x == 4 ~ "Average",
+    x == 5 ~ "Good",
+    x >= 6 ~ "Very good / Excellent"),
+    levels = c("Fair or worse", "Average", "Good", "Very good / Excellent"))
+}
+
+resi_data <- resi_data |>
+  mutate(
+    rental = factor(rental, levels = c("owner", "rental")),
+    building_type = factor(building_type, levels = building_levels),
+    neighborhood = factor(neighborhood),
+    total_baths = FULL_BTH + 0.5 * HLF_BTH,
+    overall_cond_grp = cond_group(overall_condition),
+    inside_cond_grp  = cond_group(inside_condition),
+    outside_cond_grp = cond_group(outside_condition))
+
+# Using readable labels for the characteristics we compare (actual column name = readable label)
+num_vars <- c(
+  building_age = "Building age (years)",
+  LIVING_AREA = "Living area (sq ft)",
+  TOTAL_VALUE = "Assessed value ($)",
+  value_per_sqft = "Value per sq ft ($)",
+  BED_RMS = "Bedrooms",
+  total_baths = "Bathrooms",
+  overall_condition = "Overall condition (1-7)",
+  inside_condition = "Interior condition (1-7)",
+  outside_condition = "Exterior condition (1-7)")
+
+label_of <- function(v) unname(num_vars[v])
+```
+
+
+## Question - How do (likely) rentals and owner-occupied homes compare across the city of Boston?
+```{r}
+# Making a Boston-wide comparison of owner-occupied vs. likely rentals - side by side
+summary_citywide <- resi_data |>
+  select(rental, all_of(names(num_vars))) |>
+  pivot_longer(-rental, names_to = "variable", values_to = "value") |>
+  filter(!is.na(value)) |>
+  group_by(variable, rental) |>
+  summarize(n = n(), 
+            mean = mean(value), 
+            median = median(value), 
+            .groups = "drop") |>
+  pivot_wider(names_from = rental, values_from = c(n, mean, median)) |>
+  mutate(variable = label_of(variable)) |>
+  select(variable, 
+         n_owner, 
+         n_rental, 
+         mean_owner, 
+         mean_rental, 
+         median_owner, 
+         median_rental)
+
+print(summary_citywide, n = Inf, width = Inf)
+```
+From the above table, Boston-wide home analysis shows:     
+1. Likely rentals (median age 114) are slightly OLDER compared to owner-occupied homes (median age 104)     
+2. Likely rentals are in a slightly WORSER condition compared to owner-occupied homes (noting the mean values of interior, exterior and overall conditions - 4.69 vs. 4.77 | 4.54 vs. 4.57 | 4.27 vs. 4.31, respectively)
+3. Likely rentals (median 529, mean 624) have a higher VALUER PER SQ FT compared to owner-occupied homes (median 506, mean 599).
+
+The living area and bedroom rows show some discrepancy, particularly, mean for likely rentals is much larger but the median on the other hand is slightly smaller. This happens due to the fact that apartment buildings and 2-3 family homes, are mostly rentals, as seen from analysis in Part 2, have sizes recorded for the entire building and not individual units. This is why I choose to rely more on median comparisons and within building characteristics comparisons for analysis done below. 
+
+
+## Question - Is the assessment per square foot different for likely rentals compared to owner-occupied homes of the same building type?
+```{r}
+# Boxplot of value per sq ft (using a log scale because values are very skewed)
+ggplot(
+  resi_data |> 
+    filter(!is.na(value_per_sqft)), 
+  aes(x = building_type, y = value_per_sqft, fill = rental)) +
+  geom_boxplot(outlier.alpha = 0.1, outlier.size = 0.5) +
+  scale_y_log10(labels = scales::dollar) +
+  coord_flip() +
+  labs(title = "Assessed value per sq ft for likely rentals vs. owner-occupied",
+       subtitle = "Homes belong to the same building type",
+       x = NULL, 
+       y = "Value per sq ft (log scale)", 
+       fill = NULL)
+```
+The above boxplot shows that **the value per square feet for likely rentals vs. owner-occupied differs more for between building types comparison than between home of the same building type.** There is much overlap of the boxplot within each building type comparison. I'll be looking into this a little more further down in my analysis. 
+
+
+## Checking statistical significance of the citywide differences.
+```{r}
+# Welch t-test used to compare means
+# Wilcoxon test used to compare distributions and handles skew in area and value. 
+# Since I am dealing with ~140k records, almost any difference will be "statistically significant",
+# concluding that Cohen's d (effect size) will matter more than the p-value.
+run_tests <- function(v) {
+  x <- resi_data[[v]][resi_data$rental == "rental"]
+  y <- resi_data[[v]][resi_data$rental == "owner"]
+  t_res <- t.test(x, y)
+  w_res <- wilcox.test(x, y, exact = FALSE)
+  tibble(
+    variable = label_of(v),
+    mean_rental = mean(x, na.rm = TRUE),
+    mean_owner = mean(y, na.rm = TRUE),
+    median_rental = median(x, na.rm = TRUE),
+    median_owner = median(y, na.rm = TRUE),
+    t_stat = unname(t_res$statistic),
+    t_p = t_res$p.value,
+    wilcox_p = w_res$p.value,
+    cohens_d = (mean_rental - mean_owner) / sqrt((var(x, na.rm = TRUE) + var(y, na.rm = TRUE)) / 2))
+}
+
+tests_citywide <- map_dfr(names(num_vars), run_tests)
+
+print(tests_citywide, n = Inf, width = Inf)
+```
+Since p < 0.001, every difference is statistically significant, which is very much expected when there are ~140,000 records. On the other hand, every Cohen's d < 0.16, where 0.2 is usually considered a small effect. The largest Cohen's d values are living area (d=0.15) and bathrooms (d=0.14) and building age (d=0.13). Going back to the living area statistics, the t-test, comparing means, shows significance with p<0.001, but Wilcoxon, comparing overall distribution, does not with p=0.65. Although the tests are meant to do nearly the same thing, the results being different confirms that the typical rental is not larger than a typical owner-occupied home.
+
+Overall citywide differences between the two are small but exist. 
+
+
+## Question - Is there relation between condition and rental status?
+```{r}
+# Chi-square tests with Cramér's V (using the same effect size measure as Part 2)
+cat_vars <- c(overall_cond_grp = "Overall condition",
+              inside_cond_grp = "Interior condition",
+              outside_cond_grp = "Exterior condition")
+
+chisq_results <- map_dfr(names(cat_vars), function(v) {
+  tab      <- table(resi_data$rental, resi_data[[v]])
+  chi_test <- chisq.test(tab)
+  tibble(
+    variable = unname(cat_vars[v]),
+    chi_sq = unname(chi_test$statistic),
+    df = unname(chi_test$parameter),
+    p_value = chi_test$p.value,
+    min_expected = min(chi_test$expected),
+    cramers_v = sqrt(unname(chi_test$statistic) / (sum(tab) * (min(dim(tab)) - 1))))
+})
+
+print(chisq_results, n = Inf, width = Inf)
+```
+Chi-square tests are significant for each of the three condition characteristics and smallest cell count in table is 242 which is well above the minimum expected of 5 so the test assumption holds true. Cramer's V on the other hand shows very low numbers for each variable. Therefore, rental status has some relation to condition, albeit very weak. Interior condition shows the strongest relation, among the three, to rental status. 
+
+```{r}
+# Visualizing Interior condition relation to rental status for each building type
+# Removing the apartment buildings since almost none of them have the interior condition rating
+resi_data |>
+  filter(!is.na(inside_cond_grp),
+         building_type == "Single-family" |
+         building_type == "Two/three-family" | 
+         building_type == "Condo unit") |>
+  count(building_type, rental, inside_cond_grp) |>
+  group_by(building_type, rental) |>
+  mutate(share = n / sum(n)) |>
+  ggplot(aes(x = rental, y = share, fill = inside_cond_grp)) +
+  geom_col() +
+  facet_wrap(~ building_type, nrow = 1) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(title = "Interior condition by rental status for each building type",
+       subtitle = "Apartment buildings excluded since <10% have interior condition rating",
+       x = NULL, 
+       y = "Share of parcels", 
+       fill = "Interior condition")
+
+```
+The plot above shows that the relationship between interior condition and rental status, does depend on the building type. For single family homes, ratings seem pretty similar for both groups. For 2-3 family homes, rentals are rated 'Good' more often than owner-occupied homes. For condos, there is a flip, owner-occupied units are more often rated 'Good' or better, whereas rentals are more often rated 'Average'. The reason I excluded apartment buildings from this analysis is because there are fewer than 10% of them that have an interior condition rating.
+
+
+## Question - Do the differences apply for the same neighborhood and building type?
+This is the main question that needs to be answered. I am using two different ways to do the same. 
+
+```{r}
+# (a) Median gap for likely rentals and owner-occupied - for every neighborhood x building type group
+# (that has at least 20 rentals and 20 owners)
+min_n <- 20
+
+group_gaps <- resi_data |>
+  select(neighborhood, 
+         building_type, 
+         rental, 
+         all_of(names(num_vars))) |>
+  pivot_longer(all_of(names(num_vars)), names_to = "variable", values_to = "value") |>
+  filter(!is.na(value)) |>
+  group_by(variable, neighborhood, building_type) |>
+  filter(sum(rental == "rental") >= min_n, sum(rental == "owner") >= min_n) |>
+  summarize(
+    med_rental = median(value[rental == "rental"]),
+    med_owner = median(value[rental == "owner"]),
+    .groups = "drop") |>
+  mutate(gap = med_rental - med_owner)
+
+
+# Continuing (a) - How often are rentals higher/lower, and is the typical gap different from 0?
+# Using Wilcoxon signed-rank test - one gap per group
+gap_summary <- group_gaps |>
+  group_by(variable) |>
+  summarize(
+    groups = n(),
+    share_rental_higher = round(100 * mean(gap > 0), 1),
+    share_rental_lower = round(100 * mean(gap < 0), 1),
+    median_gap = median(gap),
+    signed_rank_p = wilcox.test(gap, mu = 0, exact = FALSE)$p.value,
+    .groups = "drop") |>
+  mutate(variable = label_of(variable))
+
+print(gap_summary, n = Inf, width = Inf)
+```
+From the above summary table, after running the Wilcoxon test, we can see that there is no significant and consistent gap for almost any of the characteristics (looking at p values). Exterior condition seems to be the only characteristic with a somewhat significant result (p=0.025). Many of the median gaps are also 0 most likely because those characteristics are recorded as whole numbers. To get stronger conclusions, I'll also be using regression. 
+
+
+```{r}
+# (b) Using Linear Regression with neighborhood and building type controls.
+# The rental coefficient = average gap between rentals and owners in the SAME neighborhood and building type. 
+# Skewed outcomes are also logged, so their gap is being read as a % difference.
+outcomes <- tribble(
+  ~var, ~log_it,
+  "building_age", FALSE,
+  "LIVING_AREA", TRUE,
+  "TOTAL_VALUE", TRUE,
+  "value_per_sqft", TRUE,
+  "BED_RMS", FALSE,
+  "total_baths", FALSE,
+  "overall_condition", FALSE,
+  "inside_condition", FALSE,
+  "outside_condition", FALSE)
+
+
+rental_gap <- function(data, var, log_it, controls) {
+  d <- data |> filter(!is.na(.data[[var]]))
+  if (log_it) d <- d |> filter(.data[[var]] > 0)
+  d$y <- if (log_it) log(d[[var]]) else d[[var]]
+  d   <- droplevels(d)
+  fit <- lm(reformulate(c("rental", controls), response = "y"), data = d)
+  tidy(fit, conf.int = TRUE) |>
+    filter(term == "rentalrental") |>
+    transmute(variable = label_of(var), log_scale = log_it,
+              estimate, conf.low, conf.high, p.value, n = nobs(fit))
+}
+
+
+make_readable <- function(df) {
+  df |> mutate(
+    gap = if_else(log_scale, 100 * (exp(estimate)  - 1), estimate),
+    gap_low = if_else(log_scale, 100 * (exp(conf.low)  - 1), conf.low),
+    gap_high = if_else(log_scale, 100 * (exp(conf.high) - 1), conf.high),
+    unit = if_else(log_scale, "% difference", "units"))
+}
+
+# All building types together, controlling for neighborhood + building type
+gaps_citywide <- pmap_dfr(outcomes, function(var, log_it)
+  rental_gap(resi_data, var, log_it, c("neighborhood", "building_type"))) |>
+  make_readable()
+
+print(gaps_citywide |> 
+        select(variable, 
+               gap, gap_low, gap_high, 
+               unit, p.value, n), 
+      n = Inf, width = Inf)
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+```{r, fig.width = 10, fig.height = 6}
+# Based on each building type and controlling for neighborhood here.
+# Apartment buildings (7+ units) have only ~50 owner-occupied parcels, so estimates are very uncertain.
+gaps_by_type <- split(resi_data, resi_data$building_type) |>
+  imap_dfr(function(df, type)
+    pmap_dfr(outcomes, function(var, log_it)
+      rental_gap(df, var, log_it, "neighborhood")) |>
+      mutate(building_type = type, .before = 1)) |>
+  make_readable()
+
+print(gaps_by_type |>
+        select(building_type, variable,
+               gap, gap_low, gap_high,
+               unit, p.value, n),
+      n = Inf, width = Inf)
+```
+
+```{r}
+# Making a Forest plot for the four key characteristics
+gaps_by_type |>
+  filter(variable == "Value per sq ft ($)" |
+         variable == "Living area (sq ft)" |
+         variable == "Building age (years)" |
+         variable == "Interior condition (1-7)") |>
+  mutate(building_type = factor(building_type, levels = rev(building_levels))) |>
+  ggplot(aes(x = gap, y = building_type)) +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  geom_pointrange(aes(xmin = gap_low, xmax = gap_high), color = "steelblue") +
+  facet_wrap(~ variable, scales = "free_x") +
+  labs(title = "Rental vs. owner gap within the same neighborhood",
+       subtitle = "Area & value (% difference). Age (in years). Condition (on 1-7 scale). Bars = 95% CI.",
+       x = "Rental minus owner", 
+       y = NULL)
+```
+
+
+
+
+
+
+
+## Question - What property characteristics move together?
+```{r, fig.width = 9, fig.height = 8}
+# Spearman correlations since area and value are very skewed - building a heatmap here
+cor_data <- resi_data |>
+  transmute(
+    `Likely rental` = as.numeric(rental == "rental"),
+    `Building age` = building_age,
+    `Living area` = LIVING_AREA,
+    `Assessed value` = TOTAL_VALUE,
+    `Value / sq ft` = value_per_sqft,
+    `Bedrooms` = BED_RMS,
+    `Bathrooms` = total_baths,
+    `Fireplaces` = FIREPLACES,
+    `Parking spaces` = NUM_PARKING,
+    `Floor` = RES_FLOOR,
+    `Overall condition` = overall_condition,
+    `Interior condition` = inside_condition,
+    `Exterior condition` = outside_condition)
+
+cor_matrix <- cor(cor_data, use = "pairwise.complete.obs", method = "spearman")
+
+corrplot(cor_matrix, method = "color", type = "upper", diag = FALSE,
+         addCoef.col = "black", number.cex = 0.65,
+         tl.col = "black", tl.srt = 45, tl.cex = 0.8,
+         col = colorRampPalette(c("#b2182b", "white", "#2166ac"))(200),
+         title = "Spearman correlations: property characteristics vs. rental status",
+         mar = c(0, 0, 2, 0))
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Question - What characteristics are associated with a property being a likely rental, while the others are fixed?
+```{r}
+# Using the train set from Part 1 and performing logistic regression on it.
+# Predictors rescaled so that odds ratios read /10 years, /100 sq ft, and /$100/sq ft.
+rescale_vars <- function(df) {
+  df |> mutate(
+    age_10     = building_age / 10,
+    living_100 = LIVING_AREA / 100,
+    vps_100    = value_per_sqft / 100)
+}
+train_model <- rescale_vars(train_ready)
+test_model  <- rescale_vars(test_ready)
+
+logit_fit <- glm(rental ~ LU + neighborhood + 
+                   age_10 + living_100 + vps_100 +
+                   BED_RMS + TT_RMS +
+                   FULL_BTH + HLF_BTH + 
+                   FIREPLACES +
+                   NUM_PARKING + 
+                   RES_FLOOR + 
+                   overall_condition + inside_condition + outside_condition,
+                 data = train_model, family = binomial)
+
+
+# Removing neighborhood terms from this table
+# Odds ratios with 95% CIs
+odds_table <- tidy(logit_fit) |>
+  filter(term != "(Intercept)", !str_starts(term, "neighborhood")) |>
+  mutate(
+    odds_ratio = exp(estimate),
+    or_low = exp(estimate - 1.96 * std.error),
+    or_high = exp(estimate + 1.96 * std.error)) |>
+  select(term, odds_ratio, or_low, or_high, p.value) |>
+  arrange(desc(odds_ratio))
+
+print(odds_table, n = Inf, width = Inf)
+```
+
+
+```{r, fig.height = 6}
+ggplot(odds_table, aes(x = odds_ratio, y = reorder(term, odds_ratio))) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "grey50") +
+  geom_pointrange(aes(xmin = or_low, xmax = or_high), color = "darkorange") +
+  scale_x_log10() +
+  labs(title = "What are the odds of being a likely rental? (logistic regression)",
+       subtitle = "Odds ratio > 1 = more likely to be a rental. Excluding neighborhood terms (only for this plot).",
+       x = "Odds ratio (log scale, 95% CI)", 
+       y = NULL) 
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+## Question - How well does the model classify unseen parcels?
+```{r}
+# Rentals are the minority here (~26.2%). Classifying at the training rental share instead of 0.5
+test_model$prob <- predict(logit_fit, newdata = test_model, type = "response")
+threshold <- mean(train_model$rental == "rental")
+test_model$pred <- factor(if_else(test_model$prob >= threshold, "rental", "owner"),
+                          levels = c("owner", "rental"))
+
+conf_matrix <- table(Predicted = test_model$pred, Actual = test_model$rental)
+print(conf_matrix)
+
+
+# AUC: chance the model ranks a random rental above a random owner
+auc_rank <- function(prob, actual) {
+  pos <- prob[actual == "rental"]
+  neg <- prob[actual == "owner"]
+  r   <- rank(c(pos, neg))
+  (sum(r[seq_along(pos)]) - length(pos) * (length(pos) + 1) / 2) /
+    (as.numeric(length(pos)) * length(neg))
+}
+
+model_metrics <- tibble(
+  threshold   = threshold,
+  accuracy    = sum(diag(conf_matrix)) / sum(conf_matrix),
+  sensitivity = conf_matrix["rental", "rental"] / sum(conf_matrix[, "rental"]),
+  specificity = conf_matrix["owner", "owner"]  / sum(conf_matrix[, "owner"]),
+  auc         = auc_rank(test_model$prob, test_model$rental))
+
+print(model_metrics, n = Inf, width = Inf)
+```
+
+
+
+
+
+
+

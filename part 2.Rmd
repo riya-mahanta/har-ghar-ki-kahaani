@@ -52,7 +52,7 @@ resi_data <- resi_data %>%
 resi_data <- resi_data %>%
   mutate(neighborhood = str_to_title(neighborhood))
 ```
-### Overall Rental Share
+## Overall Rental Share
 ```{r}
 # To see the share of residential parcels (piece of property that the city records and taxes as 1 item) that are likely rentals citywide
 resi_data %>%
@@ -120,7 +120,7 @@ neighborhood_units <- unit_data %>%
 print(neighborhood_units, n = Inf)
 ```
 About 28.8% of residential parcels (40,093 of 139,429) are likely rentals. Counting homes instead, the share rises to 47.8% (90,803 of 190,088). Since apartment buildings are excluded from the home count and nearly all of them are rentals, the real share of rental homes is higher still. Roughly half of Boston's homes are likely rented.
-### Which neighborhoods have the highest and lowest share of likely rental parcels?
+## Which neighborhoods have the highest and lowest share of likely rental parcels?
 ```{r}
 # Ranking properties(not homes) for Sorted Bar Chart
 ggplot(neighborhood_shares,
@@ -155,7 +155,7 @@ We used a dumbbell chart so the gap between the two measures is visible for each
 Counting homes changes the picture considerably. The largest gaps are in neighborhoods full of two- and three-family houses.
 By parcels, these neighborhoods look mostly owner-occupied. By homes, about half or more of their housing is likely rented. In neighborhoods made up mostly of condos and single-family homes, the two measures barely differ (Seaport/Fort Point: 23.2% vs. 23.1%; Financial District: 31.2% vs. 31.1%), since each parcel there is a single home. So which neighborhoods count as "rental neighborhoods" depends on how you count.
 Because apartment buildings are excluded from home counts, neighborhoods with many of them, such as Dorchester (682 apartment buildings), Fenway/Longwood (243) and Roxbury (223), are still understated.
-### Within each building type, how much does the rental share vary from one neighborhood to another?
+## Within each building type, how much does the rental share vary from one neighborhood to another?
 ```{r, fig.height = 8}
 # rental share for each neighborhood and building type combination for Density Plot
 nbhd_type_shares <- resi_data %>%
@@ -182,7 +182,7 @@ nbhd_type_shares %>%
 It depends heavily on the building type. Single-family homes have low rental shares everywhere, mostly under 15%. At the other end, small apartment buildings (mostly 75–95%) and apartment buildings (nearly all above 95%) are rentals almost everywhere. For these, the type of building tells you more than its location.
 Two/three-family homes and condos are different. Their rental shares vary widely between neighborhoods, from about 15% to 70% for two/three-family homes and 5% to 55% for condos. For these buildings, the neighborhood makes a real difference.
 Combinations with fewer than 30 parcels were left out, since shares based on so few properties are unreliable.
-### Are these differences statistically real? 
+## Are these differences statistically real? 
 ```{r}
 # Rental status vs. building type
 type_table <- table(resi_data$building_type, resi_data$rental)
@@ -252,7 +252,7 @@ We used chi-square tests to check whether rental status is associated with build
 Both associations are real. Building type has the stronger, moderate link with rental status (V = 0.36), compared with neighborhood (V = 0.28).
 Because neighborhoods differ in their mix of buildings, we also tested neighborhood within each building type. The association holds, though it's weaker (V = 0.21 to 0.27). In other words, a condo in Fenway really is more likely to be rented than a condo in West Roxbury. Location matters on its own, not just because of the buildings it contains, and the effect is strongest for condos.
 These within-type tests include only neighborhoods with at least 30 parcels of that type, leaving 19 neighborhoods for houses. All expected counts were at least 5, except in the single-family test, where we used a simulated p-value based on 10,000 replicates instead.
-### Sensitivity Check
+## Sensitivity Check
 ```{r}
 unit_data %>%
   mutate(
@@ -264,7 +264,7 @@ unit_data %>%
     share_6_units = round(100 * sum(if_else(rental == "rental", units_high, units_high - 1)) / sum(units_high), 1))
 ```
 Small apartment buildings are only recorded as having 4–6 units, so we assumed 5. Using 4 or 6 instead moves the citywide home-level share by less than one percentage point (47.1% to 48.4%), so our conclusions don't depend on this assumption and change.
-### Summary 
+## Summary 
 ```{r}
 type_shares <- resi_data %>%
   group_by(building_type) %>%
@@ -279,5 +279,5 @@ knitr::kable(type_shares,
 ```
 About 29% of Boston's residential parcels, and roughly half of its homes, are likely rentals. Building size is the strongest predictor: apartment buildings are almost all rentals, single-family homes rarely are. Rentals are concentrated near universities and downtown, and are least common in the outer neighborhoods. Two/three-family houses stand out: most of their homes are rented even though most of the buildings are owner-occupied, so counting by parcel alone hides much of the city's rental housing.
 
-### Limitations
+## Limitations
 "Likely rental" is inferred from exemption claims and mailing addresses rather than actual leases, so an owner who lives in the property but never claimed the exemption and receives mail elsewhere would be misclassified. Home counts exclude apartment buildings with 7+ units, which understates the rental share, especially in Dorchester, Fenway/Longwood and Roxbury. We also assume that units in owner-occupied multi-family houses, other than the owner's own, are rented, though some may house family members or stand empty. Finally, neighborhoods are approximated from city names and ZIP codes, which don't line up exactly with official neighborhood boundaries.

@@ -161,7 +161,7 @@ tests_citywide <- map_dfr(names(num_vars), run_tests)
 
 print(tests_citywide, n = Inf, width = Inf)
 ```
-Since p < 0.001, every difference is statistically significant, which is very much expected when there are ~140,000 records. On the other hand, every Cohen's d < 0.16, where 0.2 is usually considered a small effect. The largest Cohen's d values are living area (d=0.15) and bathrooms (d=0.14) and building age (d=0.13). Going back to the living area statistics, the t-test, comparing means, shows significance with p<0.001, but Wilcoxon, comparing overall distribution, does not with p=0.65. Although the tests are meant to do nearly the same thing, the results being different confirms that the typical rental is not larger than a typical owner-occupied home.
+Since p < 0.001, almost every difference is statistically significant, which is very much expected when there are ~140,000 records. On the other hand, every Cohen's d < 0.16, where 0.2 is usually considered a small effect. The largest Cohen's d values are living area (d=0.15) and bathrooms (d=0.14) and building age (d=0.13). Going back to the living area statistics, the t-test, comparing means, shows significance with p<0.001, but Wilcoxon, comparing overall distribution, does not with p=0.65. The t-test compares means, which are pulled up by whole-building records/ The Wilcoxon compares the overall distributions, which are nearly the same. The results confirm that the typical rental is not larger than a typical owner-occupied home.
 
 Overall citywide differences between the two are small but exist. 
 
@@ -306,21 +306,15 @@ print(gaps_citywide |>
       n = Inf, width = Inf)
 ```
 
+After running linear regression, when likely rentals and owner-occupied homes in the same neighborhood and building type are compared:     
+1. Likely rentals are ~9.7% smaller (95% CI: 9.2% to 10.1% smaller)     
+2. Likely rentals have an assessed total value of ~9.9% lower (95% CI: 9.4% to 10.4% lower)     
+3. Likely rentals are ~2.3 years older (95% CI: 1.8 to 2.9 years older)     
+4. Likely rentals are in slightly worser condition by - 0.12 points for interior condition, 0.07 points for exterior condition, and 0.05 points for overall condition, all on a 1-7 point scale.     
+5. There is no difference in value per square foot (95% CI: -0.1% to 0.6% with p=0.16)    
+6. There is a very small gap in bedroom (+0.06 bedrooms) and bathroom (-0.01 bathrooms) data. 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+The results from the linear regression (b) are consistent with the results from the Wilcoxon test (a), and are also much more significant. The reason the results from the regression are more significant is because it uses all the 139,000 records in the dataset and can thus detect any small mean differences much more exactingly. On the other hand, the Wilcoxon test compares the 60-67 group medians only. Both tests though come to the same conclusion that although there are differences, they are small. 
 
 
 ```{r, fig.width = 10, fig.height = 6}
@@ -354,17 +348,21 @@ gaps_by_type |>
   facet_wrap(~ variable, scales = "free_x") +
   labs(title = "Rental vs. owner gap within the same neighborhood",
        subtitle = "Area & value (% difference). Age (in years). Condition (on 1-7 scale). Bars = 95% CI.",
-       x = "Rental minus owner", 
+       x = "Rental -- Owner", 
        y = NULL)
 ```
+After I split by building type, the plots show that the citywide pattern does not apply for different building types:     
+1. Single family homes: small gaps noted - Likely rentals are assessed to have a lower total value, lower value per square foot, slightly worse condition, but about the same size, when compared to owner-occupied homes.      
+2. 2-3 family homes: opposite pattern noted - Likely rentals are assessed to have a higher total value, higher value per square foot, larger sizes with more bedrooms and bathrooms, with a slightly better condition compared to owner-occupied homes. This might also be affected by the fact that the sizes for such homes are recorded for the whole building.    
+3. Small apartment: mixed pattern noted - Likely rentals are assessed to have a higher total value and a higher value per square foot compared to owner-occupied homes. Although that may be the case, the conditional comparison is not significant because only 2 of the owner occupied small apartments have a condition rating.     
+4. Apartment building: no strong pattern can be noted - there's only about 50 owner-occupied records that indicate apartment buildings and the confidence intervals are wide so no strong conclusions can be made for this building type.      
+5. Condo unit: significant gaps noted - Likely rentals are assessed to have a lower total value (~16% lesser), almost identical value per square foot, worse interior condition, about 3.8 years older. with lesser bedrooms and bathrooms, and smaller (~15%), when compared to owner-occupied homes.      
 
 
+The answer to the second research question is hence dependent on the building type. Te citywide statement made earlier - "rentals are smaller, cheaper and in worse condition" - is mostly applicable to likely rental Condo units whereas is inapplicable to 2-3 Family homes. 
 
 
-
-
-
-## Question - What property characteristics move together?
+## Question - What building characteristics move together?
 ```{r, fig.width = 9, fig.height = 8}
 # Spearman correlations since area and value are very skewed - building a heatmap here
 cor_data <- resi_data |>
@@ -388,21 +386,11 @@ cor_matrix <- cor(cor_data, use = "pairwise.complete.obs", method = "spearman")
 corrplot(cor_matrix, method = "color", type = "upper", diag = FALSE,
          addCoef.col = "black", number.cex = 0.65,
          tl.col = "black", tl.srt = 45, tl.cex = 0.8,
-         col = colorRampPalette(c("#b2182b", "white", "#2166ac"))(200),
-         title = "Spearman correlations: property characteristics vs. rental status",
+         col = colorRampPalette(c("red", "white", "steelblue"))(200),
+         title = "Spearman correlations: building characteristics vs. rental status",
          mar = c(0, 0, 2, 0))
 ```
-
-
-
-
-
-
-
-
-
-
-
+The topmost row is a clear indicator that no single building characteristic is strongly related to the rental status, this is because every correlation is between -0.16 and 0.05. The strongest correlation in the heatmap are negative implying that likely rentals have slightly fewer parking spaces(-0.16), fireplaces(-0.15), and bathrooms(-0.11). This heatmap also implies that rental status cannot be well determined based on building characteristics. 
 
 
 ## Question - What characteristics are associated with a property being a likely rental, while the others are fixed?
@@ -455,20 +443,12 @@ ggplot(odds_table, aes(x = odds_ratio, y = reorder(term, odds_ratio))) +
        y = NULL) 
 ```
 
+This model considers the building type, neighborhood, as well as the building characteristics. It shows **building type to be the strongest predictor.** A 3-family home (LUR3) has ~7.9 times odd of being a likely rental, and a 2-family home (LUR2) has ~2.5 times odds of being a likely rental, both compared to Condo units (CD). On the other hand, a single-family home has less than half the odds of being a likely rental. 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+Considering building characteristics:    
+1. Interior condition is one of the stronger predictors where a one-point improvement in the same decreases the odds of being a likely rental by 14% (odds_ratio 0.86). Exterior condition has a smaller effect (odds_ratio 0.95) and overall condition shows no effect once the other two are taken into consideration.     
+2. Number of bedrooms also matter. Each additional bedroom increases the odds of being a likely rental by 14% (odds_ratio 1.14) but on the other hand, additional rooms that are not bedrooms lowers the odds of being a likely rental by 10% (odds_ratio 0.90). This is most likely because more bedrooms would mean lesser space towards living rooms and dining rooms which is typical in shared rental spaces (like student housing).     
+3. Building age (odds_ratio 1.00) and the presence of a half bathroom (odds_ratio 1.01) don't show any association in being a likely rental.
 
 
 ## Question - How well does the model classify unseen parcels?
@@ -481,8 +461,9 @@ test_model$pred <- factor(if_else(test_model$prob >= threshold, "rental", "owner
 
 conf_matrix <- table(Predicted = test_model$pred, Actual = test_model$rental)
 print(conf_matrix)
+```
 
-
+```{r}
 # AUC: chance the model ranks a random rental above a random owner
 auc_rank <- function(prob, actual) {
   pos <- prob[actual == "rental"]
@@ -502,8 +483,22 @@ model_metrics <- tibble(
 print(model_metrics, n = Inf, width = Inf)
 ```
 
+Running the model on the test data that included 26,797 parcels, it identifies 67.3% of likely rentals (sensitivity) and 67.1% of owner-occupied homes (specificity), for an overall accuracy of 67.2%. The AUC calculated is 0.74: this shows that given any random rental and random owner-occupied home, the model will show the rental as more likely to be a rental 74% of the time. The model's main weakness is that it flags 6,507 owner-occupied homes as rentals compared to the 4,722 correctly flagged rentals, which means only about 42% of the homes that it predicts to be rentals are actually rentals. This is seen in the confusion matrix results. This can also be seen in the small effect gaps and sizes found in this analysis part.
 
 
+## LIMITATIONS
+- Rental status is and inferred value from the residential exemption and tax mailing address, so there is a chance that some owner-occupied homes may be accounted for as likely rentals.      
+- For condos, size is recorded per unit, but on the other hand, for 2-3 family homes and apartments, size is recorded for the whole building. This affects pooled comparisons.
+- These are associations, not causes.      
+- The assessed values are not market values or rents.   
+
+
+## CONCLUSION
+Likely rentals in Boston show some difference from owner-occupied properties, albeit **the differences are small and depend strongly on building type**. In Boston, rentals are slightly older and in slightly worse condition, and every effect size is below the conventional threshold for a small effect. Comparing rentals with owner-occupied homes in the same neighborhood and building type, rentals are about 10% smaller and 10% lower in assessed value, but valued at almost the same rate per square foot.
+
+This average hides opposite patterns. Rental condos are smaller, older, lower-valued and in worse condition than owner-occupied condos, but on the other hand, rental 2-3 family homes are larger, higher-valued and in slightly better condition than owner-occupied 2-3 family homes. Building type is also by far the strongest predictor of rental status in the logistic regression, and the property characteristics themselves identify individual rentals only moderately well (AUC 0.74).
+
+**THEREFORE, the building type and location tells us a lot more about whether the home is a likely rental, rather than the building characteristics, like age, condition, or property value.**
 
 
 
